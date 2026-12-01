@@ -40,11 +40,11 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ── Local imports (must come after logging setup) ────────────────────────────
-from config import XAI_API_KEY, XAI_BASE_URL, XAI_IMAGE_MODEL, XAI_TEXT_MODEL
+from config import GEMINI_API_KEY, GEMINI_BASE_URL, GEMINI_IMAGE_MODEL, GEMINI_TEXT_MODEL
 from utils.data_loader import build_data_profile, load_data
 from utils.eda_engine import build_charts, compute_kpis, sanitize_plan
 from utils.filters import render_filters
-from utils.grok_client import GrokClient
+from utils.gemini_client import GeminiClient
 
 # ── Output directories ──────────────────────────────────────────────────────
 CODE_DIR = Path("outputs/generated_code")
@@ -53,21 +53,34 @@ CODE_DIR.mkdir(parents=True, exist_ok=True)
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# ── Cached Grok client ──────────────────────────────────────────────────────
+# ── Cached Gemini client ──────────────────────────────────────────────────────
 
-def _get_grok_client() -> GrokClient:
-    """Singleton Grok client – instantiated once per Streamlit server process."""
-    if not XAI_API_KEY:
+def _get_gemini_client() -> GeminiClient:
+    """Singleton Gemini client – instantiated once per Streamlit server process."""
+    if not GEMINI_API_KEY:
         st.error(
-            "🔑 **XAI_API_KEY not found.** Set it in `.env` (local) or "
-            "Streamlit Secrets (cloud). See README for details."
+            "🔑 **No valid GEMINI_API_KEY found.** Create a key at "
+            "https://aistudio.google.com/apikey, then paste only the key "
+            "(it starts with `AIza`) into `.streamlit/secrets.toml` or `.env`, "
+            "and restart the app."
         )
         st.stop()
-    return GrokClient(
-        api_key=XAI_API_KEY,
-        base_url=XAI_BASE_URL,
-        text_model=XAI_TEXT_MODEL,
-        image_model=XAI_IMAGE_MODEL,
+    if not (
+        GEMINI_API_KEY.startswith(("AIza", "AQ."))
+        and " " not in GEMINI_API_KEY
+        and len(GEMINI_API_KEY) >= 20
+    ):
+        st.error(
+            "🔑 **GEMINI_API_KEY does not look like a Google API key.** It must "
+            "be a single line starting with `AIza` or `AQ.`. Paste only the key "
+            "from https://aistudio.google.com/apikey — not a curl command or code snippet."
+        )
+        st.stop()
+    return GeminiClient(
+        api_key=GEMINI_API_KEY,
+        base_url=GEMINI_BASE_URL,
+        text_model=GEMINI_TEXT_MODEL,
+        image_model=GEMINI_IMAGE_MODEL,
     )
 
 
@@ -123,7 +136,7 @@ def _render_hero(df: pd.DataFrame | None = None, profile: dict | None = None) ->
             f'<span class="chip"><b>AI</b> planned</span>'
         )
         lede = (
-            "Your dataset is loaded. Ask a question below and Grok designs the "
+            "Your dataset is loaded. Ask a question below and Gemini designs the "
             "KPI and chart plan — every figure is computed in Python."
         )
     else:
@@ -133,7 +146,7 @@ def _render_hero(df: pd.DataFrame | None = None, profile: dict | None = None) ->
             '<span class="chip"><b>0</b> hallucinated numbers</span>'
         )
         lede = (
-            "Upload a CSV or Excel file and Grok decides what to analyse — KPIs, "
+            "Upload a CSV or Excel file and Gemini decides what to analyse — KPIs, "
             "charts and insights, with every number computed from your data."
         )
 
@@ -194,7 +207,7 @@ def _render_empty_state() -> None:
                 <div class="empty-icon">◔</div>
                 <h3>Your canvas is blank</h3>
                 <p>Drop a CSV or Excel file into the sidebar to begin. Graphite profiles
-                the columns, then Grok proposes the KPIs, charts and insights worth
+                the columns, then Gemini proposes the KPIs, charts and insights worth
                 looking at.</p>
                 <div class="empty-tags"><span>CSV</span><span>XLSX</span><span>XLS</span></div>
             </div>
@@ -219,7 +232,7 @@ with st.sidebar:
                     <div class="brand-sub">AI EDA Studio</div>
                 </div>
             </div>
-            <p class="brand-lede">Upload a dataset. Grok plans the questions; Python computes every number.</p>
+            <p class="brand-lede">Upload a dataset. Gemini plans the questions; Python computes every number.</p>
             """
         ),
         unsafe_allow_html=True,
@@ -286,7 +299,7 @@ with st.sidebar:
             st.session_state["filtered_df"] = filtered_df
 
     st.divider()
-    st.caption("Powered by [xAI Grok](https://x.ai/) · Built with Streamlit")
+    st.caption("Powered by [Google Gemini](https://ai.google.dev/) · Built with Streamlit")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -333,7 +346,7 @@ with st.expander("Data preview", expanded=False):
 # ── User prompt ──────────────────────────────────────────────────────────────
 st.markdown('<div class="section-header">Ask the data</div>', unsafe_allow_html=True)
 st.markdown(
-    '<div class="chart-desc" style="margin-top:-0.5rem">Type a question in plain English — Grok plans the KPIs and charts, then Python computes them.</div>',
+    '<div class="chart-desc" style="margin-top:-0.5rem">Type a question in plain English — Gemini plans the KPIs and charts, then Python computes them.</div>',
     unsafe_allow_html=True,
 )
 user_request = st.text_area(
@@ -354,7 +367,7 @@ if analyze_clicked:
         st.warning("Please describe what you'd like to analyse.")
         st.stop()
 
-    grok = _get_grok_client()
+    gemini = _get_gemini_client()
 
     # Check analysis cache
     cache = st.session_state.get("analysis_cache", {})
@@ -379,11 +392,11 @@ if analyze_clicked:
         progress_container = st.container()
         progress_bar = st.progress(0)
 
-        # ── Step 1: Get analysis plan from Grok ──────────────────────────
+        # ── Step 1: Get analysis plan from Gemini ──────────────────────────
         with progress_container:
             st.markdown(
                 '<div class="progress-step active">'
-                '<span class="icon">🤖</span> Step 1/3 — Grok is designing the analysis plan…</div>',
+                '<span class="icon">🤖</span> Step 1/3 — Gemini is designing the analysis plan…</div>',
                 unsafe_allow_html=True,
             )
         progress_bar.progress(10)
@@ -391,17 +404,38 @@ if analyze_clicked:
         try:
             # Build profile from filtered data for the API call
             filtered_profile = build_data_profile(df)
-            raw_plan = grok.get_analysis_plan(filtered_profile, user_request)
+            raw_plan = gemini.get_analysis_plan(filtered_profile, user_request)
         except json.JSONDecodeError:
             st.error(
-                "⚠️ Grok returned malformed JSON. This can happen occasionally — "
+                "⚠️ Gemini returned malformed JSON. This can happen occasionally — "
                 "please click **Analyze** again to retry."
             )
             logger.error("JSONDecodeError:\n%s", traceback.format_exc())
             st.stop()
         except Exception as exc:
-            st.error(f"⚠️ Grok API error: {exc}")
-            logger.error("Grok API error:\n%s", traceback.format_exc())
+            detail = str(exc)
+            st.error(f"⚠️ Gemini API error: {detail}")
+            lower = detail.lower()
+            if "api key" in lower and ("not valid" in lower or "invalid" in lower):
+                st.info(
+                    "Google rejected the API key. Create a new key at "
+                    "https://aistudio.google.com/apikey and paste **only** the "
+                    "key into `.streamlit/secrets.toml` or `.env`, then restart "
+                    "the app. Gemini keys start with `AIza` or `AQ.`."
+                )
+            elif "not found" in lower or "not supported" in lower:
+                st.info(
+                    "The configured model is not available for this API key. "
+                    f"Current text model: `{GEMINI_TEXT_MODEL}`. Set "
+                    "`GEMINI_TEXT_MODEL` in `.env` or Streamlit secrets to a "
+                    "current model such as `gemini-3.5-flash-lite`, then restart the app."
+                )
+            elif "quota" in lower or "rate limit" in lower or "429" in lower:
+                st.info(
+                    "The Gemini quota was reached. Wait a minute and retry, or "
+                    "check your plan and billing at https://aistudio.google.com/."
+                )
+            logger.error("Gemini API error:\n%s", traceback.format_exc())
             st.stop()
 
         progress_bar.progress(40)
@@ -412,7 +446,7 @@ if analyze_clicked:
 
         if not plan["kpis"] and not plan["charts"]:
             st.warning(
-                "Grok's analysis plan had no valid KPIs or charts after validation. "
+                "Gemini's analysis plan had no valid KPIs or charts after validation. "
                 "Try rephrasing your request."
             )
             st.stop()
@@ -563,10 +597,10 @@ if "kpi_results" in st.session_state:
         )
 
         if generate_code_clicked:
-            grok = _get_grok_client()
+            gemini = _get_gemini_client()
             with st.spinner("🧑‍💻 Generating EDA script…"):
                 try:
-                    code = grok.generate_eda_code(
+                    code = gemini.generate_eda_code(
                         plan,
                         profile,
                         st.session_state.get("filename", "data.csv"),
@@ -609,10 +643,10 @@ if "kpi_results" in st.session_state:
         )
 
         if generate_image_clicked:
-            grok = _get_grok_client()
+            gemini = _get_gemini_client()
             with st.spinner("🖼️ Generating dashboard mockup image…"):
                 try:
-                    image_bytes = grok.generate_dashboard_image(
+                    image_bytes = gemini.generate_dashboard_image(
                         kpi_results,
                         plan.get("insights", []),
                     )
